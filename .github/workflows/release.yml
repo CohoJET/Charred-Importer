@@ -1,0 +1,36 @@
+name: Publish Foundry module
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Validate release version
+        shell: pwsh
+        run: |
+          $manifest = Get-Content module.json -Raw | ConvertFrom-Json
+          if ($env:GITHUB_REF_NAME -ne "v$($manifest.version)") { throw 'Tag must match module.json version' }
+          $expected = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/charred-importer-$($manifest.version).zip"
+          if ($manifest.download -ne $expected) { throw 'Manifest download URL does not match this release' }
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - name: Publish manifest and module archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $manifest = Get-Content module.json -Raw | ConvertFrom-Json
+          gh release create $env:GITHUB_REF_NAME "dist/charred-importer-$($manifest.version).zip" module.json --verify-tag --title "Charred Importer $($manifest.version)" --notes-file RELEASE_NOTES.md

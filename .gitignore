@@ -1,0 +1,5 @@
+.references/
+dist/
+node_modules/
+*.log
+*.char
