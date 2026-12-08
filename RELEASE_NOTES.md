@@ -1,7 +1,13 @@
-Import Charred / Web Burner v1 character files into the Burning Wheel Foundry system, with local compendium lookup, editable item matches, calculation corrections, and an import preview.
+Simplified import: choose a `.char` file, choose Character or NPC, and click Import.
 
-Install using this manifest URL in Foundry's Install Module dialog:
+- Removed the comparison screen, correction forms, and review checkbox.
+- Automatically searches local compendiums and creates everything it can; missing data produces warnings without blocking the rest of the import.
+- Always creates relationships, affiliations, and reputations directly from the export.
+- Creates unmatched equipment as named possessions, without invented weapon stats.
+- Added NPC imports with calculated Reflexes, Hesitation, and wound thresholds.
+
+Update through Foundry's module manager, or install using:
 
 https://github.com/CohoJET/Charred-Importer/releases/latest/download/module.json
 
-Targets Foundry 14 and Burning Wheel 1.7.1. Automated conversion and simulated interface tests pass; live Foundry sheet and roll verification is still pending. Review stock traits and trait-driven adjustments during import. See the README for usage and known limits.
+Requires Foundry 14 and Burning Wheel 1.7.1. Automated tests pass; live sheet and roll verification is still pending.

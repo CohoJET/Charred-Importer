@@ -1,4 +1,4 @@
-import {normalize, copy} from "./core.js";
+import {normalize, copy, entries, buildActor} from "./core.js";
 
 // Pack order is significant. Only an unambiguous exact match in the highest
 // matching source wins automatically. Suggestions always need a selection.
@@ -39,4 +39,24 @@ export class LocalSources {
     this.cache.set(id, data);
     return copy(data);
   }
+}
+
+export async function prepareImport(character, sources, actorType) {
+  const rows = entries(character), resolved = new Map(), warnings = [...sources.errors], report = [];
+  for (const row of rows) {
+    if (["relationship", "affiliation", "reputation"].includes(row.kind)) continue;
+    const match = sources.match(row);
+    let selected = match.selected;
+    if (match.status === "ambiguous") {
+      selected = match.candidates.find(c => normalize(c.name) === normalize(row.name))?.id;
+      warnings.push(`Multiple matches for "${row.name}"; used the first local match.`);
+    }
+    if (selected) {
+      try { resolved.set(row.id, await sources.document(selected)); }
+      catch (error) { warnings.push(error.message); }
+    }
+    if (!resolved.has(row.id)) warnings.push(`Not found locally: ${row.kind} "${row.name}".`);
+    report.push({name:row.name, kind:row.kind, source:resolved.get(row.id)?.uuid ?? null});
+  }
+  return buildActor(character, rows, resolved, actorType, warnings, report);
 }

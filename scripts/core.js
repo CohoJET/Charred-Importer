@@ -115,7 +115,7 @@ const HEALTH = new Map([
   ["Does the character live in a really clean and happy place, like the hills in the Sound of Music?", 1]
 ]);
 export function baseCharacter(c, rows, resolved, overrides = {}) {
-  const warnings = ["Review trait bonuses, shade shifts, training, and stock-specific attributes against Web Burner. The export omits final values, common stock traits, and some trait effects."];
+  const warnings = [];
   const system = { stock: c.stock, lifepathString: c.lifepaths.map(lp => lp[1]).join(", "), settings: {showBurner: false, roundUpMortalWound: c.stock === "troll"}, stride: ({dwarf:6, elf:8, roden:8, wolf:11})[c.stock] ?? 7 };
   for (const s of c.stats) system[normalize(s.name)] = {exp: s.mentalPoints + s.physicalPoints + s.eitherPoints - (s.shade === "G" ? 5 : 0), shade: s.shade};
   // Apply final stat corrections before calculating dependent skills and attributes.
@@ -128,7 +128,7 @@ export function baseCharacter(c, rows, resolved, overrides = {}) {
     if (i > 0 && lp[0] !== c.lifepaths[i - 1][0] && c.stock !== "wolf") age++;
   }
   system.age = overrides.age ?? (missingAge || !c.lifepaths.length ? null : age);
-  if (system.age == null) warnings.push("Age could not be calculated. Enter the final age or resolve all lifepath durations.");
+  if (system.age == null) warnings.push("Age could not be calculated; the sheet default was left unchanged.");
   const health = average(system, ["will", "forte"]);
   health.exp += ["dwarf", "elf", "orc"].includes(c.stock) ? 1 : 0;
   for (const q of c.attr_mod_questions.Health ?? []) if (q.answer) {
@@ -158,7 +158,7 @@ export function baseCharacter(c, rows, resolved, overrides = {}) {
   for (const k of ABILITIES) if (overrides[k]) Object.assign(system[k], overrides[k]);
   if (overrides.stride != null) system.stride = overrides.stride;
   if (overrides.custom1) system.custom1 = copy(overrides.custom1);
-  for (const attr of Object.keys(c.attr_mod_questions)) if (!["Health", "Steel"].includes(attr)) warnings.push(`${attr} questions are preserved in source data. Enter the final emotional attribute in the custom attribute fields.`);
+  for (const attr of Object.keys(c.attr_mod_questions)) if (!["Health", "Steel"].includes(attr)) warnings.push(`${attr} could not be calculated; set it on the imported sheet.`);
   if (c.stock !== "man") warnings.push("Add common stock traits and review the emotional attribute; these cannot be fully reconstructed from this file.");
   if (c.brutal_life_withdrawn || c.lifepaths.some(lp => lp[2] || lp[3])) warnings.push("Brutal Life choices require manual review of traits and stat penalties.");
   if (Object.keys(c.approp_weapons ?? {}).length || c.lifepaths.some(lp => lp[5])) warnings.push("Appropriate weapons / weapon-of-choice selections are preserved in source data. Add the specific weapon items manually.");
@@ -167,12 +167,15 @@ export function baseCharacter(c, rows, resolved, overrides = {}) {
 
 export function createItem(row, document, stats, override = {}) {
   if (row.kind === "lifepath" || override.skip) return null;
+  // Personal connections always come directly from the export, never a compendium.
+  const personal = ["relationship", "affiliation", "reputation"].includes(row.kind);
+  if (personal) document = undefined;
   const data = document ? copy(document) : {name: row.name, type: row.types[0], system:{}};
   // Explicit allowlist prevents document IDs, ownership, folder and effects leaking into the actor.
   const item = {name: row.name, type:data.type, img:data.img, system:copy(data.system ?? {}), flags:copy(data.flags ?? {})};
   if (data.effects) item.effects = copy(data.effects).map(({_id, ...effect}) => effect);
   const s = item.system;
-  if (!document && row.kind !== "trait") s.description = "Imported placeholder. Review and complete this item's mechanics.";
+  if (!document && row.kind !== "trait") s.description = personal ? row.source.desc : "Imported from Web Burner.";
   if (row.kind === "skill") {
     if (!document && /-wise$/i.test(row.name)) s.root1 = "perception";
     Object.assign(s, skillValue(stats, row.source, s, override));
@@ -185,17 +188,38 @@ export function createItem(row, document, stats, override = {}) {
   if (row.kind === "relationship") Object.assign(s, {influence:row.source.importance, immediateFamily:!!row.source.isImmedFam, otherFamily:!!row.source.isOtherFam, romantic:!!row.source.isRomantic, forbidden:!!row.source.isForbidden, hateful:!!row.source.isHateful, building:false});
   if (row.kind === "affiliation") s.dice = AFF[row.source.importance][0];
   if (row.kind === "reputation") s.dice = REP[row.source.importance][0];
-  item.flags[ID] = {source:copy(row.source), sourceUuid:document?.uuid ?? null, placeholder:!document};
+  item.flags[ID] = {source:copy(row.source), sourceUuid:document?.uuid ?? null, placeholder:!document && !personal};
   return item;
 }
 
-export function buildActor(c, rows, resolved, overrides = {}, itemOverrides = {}, report = []) {
-  const {system, warnings} = baseCharacter(c, rows, resolved, overrides);
-  requireValue(Number.isInteger(system.age) && system.age >= 0, "Enter a final age before importing.");
+export function buildActor(c, rows, resolved, actorType = "character", importWarnings = [], report = []) {
+  requireValue(["character", "npc"].includes(actorType), "Choose Character or NPC.");
+  const {system, warnings} = baseCharacter(c, rows, resolved);
+  warnings.push(...importWarnings);
+  if (system.age == null) delete system.age;
   for (const k of ABILITIES) requireValue(Number.isInteger(system[k].exp) && system[k].exp >= 0 && system[k].exp <= 100 && ["B","G","W"].includes(system[k].shade), `Invalid ${k} value.`);
-  const items = rows.map(r => createItem(r, resolved.get(r.id), system, itemOverrides[r.id])).filter(Boolean);
+  const items = [];
+  for (const row of rows) {
+    try { const item = createItem(row, resolved.get(row.id), system); if (item) items.push(item); }
+    catch (error) { warnings.push(`${row.kind} "${row.name}" was skipped: ${error.message}`); }
+  }
   // BWActor skips its starting items when Actor.create receives embedded items.
   for (const type of ["belief", "instinct"]) for (const label of ["1", "2", "3", "Special"]) items.push({name:`${type === "belief" ? "Belief" : "Instinct"} ${label}`,type,system:{text:""}});
-  if (!items.some(i => i.type === "melee weapon" && normalize(i.name) === "bare fist")) items.push({name:"Bare Fist",type:"melee weapon",system:{quality:"basic",handedness:"one",description:"Your bare fist",shade:"B",pointCost:0,skillId:"",attacks:[{attackName:"",power:0,weaponLength:"shortest",add:2,vsArmor:0,weaponSpeed:"X"}]}});
-  return {name:c.name.trim(), type:"character", system, items, flags:{[ID]:{version:1, source:copy(c), warnings, report:copy(report)} }};
+  if (actorType === "npc") {
+    // NPC sheets store these values; unlike character sheets they don't derive them.
+    const reflexes = average(system, ["perception", "agility", "speed"]);
+    reflexes.exp = Math.floor((system.perception.exp + system.agility.exp + system.speed.exp) / 3) + ["perception", "agility", "speed"].filter(k => system[k].shade !== reflexes.shade).length;
+    const woundShade = average(system, ["power", "forte"]).shade;
+    const mortal = (c.stock === "troll" ? Math.ceil : Math.floor)((system.power.exp + system.forte.exp) / 2) + 6 + Number(system.power.shade !== system.forte.shade);
+    const su = Math.floor(system.forte.exp / 2) + 1, gap = Math.ceil(system.forte.exp / 2);
+    const tr = Math.min(mortal - 1, su + gap * 4), se = Math.min(tr - 1, su + gap * 3);
+    const mi = Math.min(se - 1, su + gap * 2), li = Math.min(mi - 1, su + gap);
+    system.reflexes = reflexes.exp; system.reflexesShade = reflexes.shade;
+    system.hesitation = 10 - system.will.exp - ({B:0,G:2,W:3})[system.will.shade];
+    system.ptgs = {suThresh:su, liThresh:li, miThresh:mi, seThresh:se, trThresh:tr, moThresh:mortal, suShade:system.forte.shade, liShade:woundShade, miShade:woundShade, seShade:woundShade, trShade:woundShade, woundShade};
+    system.bio = `${escapeHTML(c.stock)}${system.age == null ? "" : `, age ${system.age}`}<br>${escapeHTML(system.lifepathString)}`;
+    delete system.age; delete system.stock; delete system.lifepathString;
+    delete system.settings;
+  }
+  return {name:c.name.trim(), type:actorType, system, items, flags:{[ID]:{version:2, source:copy(c), warnings:[...new Set(warnings)], report:copy(report)} }};
 }
